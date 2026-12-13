@@ -1,0 +1,167 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LinkHub — كل روابطك بمكان واحد</title><meta name="description" content="منصة روابط مجانية بالكامل: روابط، متجر، تحليلات، رسائل وتصميم بدون حدود مدفوعة.">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#0b1020;color:#eef2ff}
+a{color:#7dd3fc}button,input,select,textarea{font:inherit;border-radius:10px;border:1px solid #334155;background:#111827;color:#fff;padding:10px 12px}
+button{cursor:pointer;background:#2563eb;border-color:#2563eb;font-weight:700}button.ghost{background:#1e293b}button.danger{background:#991b1b;border-color:#991b1b}
+.wrap{max-width:1180px;margin:auto;padding:20px}.nav{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid #1e293b;position:sticky;top:0;background:#0b1020ee;z-index:5}
+.logo{font-size:26px;font-weight:900}.logo span{color:#38bdf8}.hero{text-align:center;padding:70px 20px}.hero h1{font-size:clamp(36px,7vw,72px);margin:10px}.hero p{color:#cbd5e1;font-size:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.card{background:#111827;border:1px solid #1e293b;border-radius:18px;padding:18px;margin:12px 0}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}.tabs button{background:#1e293b}.tabs button.on{background:#2563eb}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row>*{flex:1}.small{color:#94a3b8;font-size:14px}
+.block{display:flex;gap:10px;align-items:center;background:#0f172a;border:1px solid #334155;padding:12px;border-radius:14px;margin:8px 0}.block[draggable=true]{cursor:grab}
+.phone{width:min(390px,94vw);margin:auto;border:10px solid #020617;border-radius:38px;overflow:hidden;min-height:640px;padding:28px 18px;text-align:center;box-shadow:0 30px 80px #0009}
+.avatar{width:96px;height:96px;border-radius:50%;margin:auto;background:#38bdf8;display:grid;place-items:center;font-size:42px;font-weight:900;object-fit:cover}
+.plink{display:block;margin:12px 0;padding:16px;text-decoration:none;font-weight:800;transition:.2s}.plink:hover{transform:translateY(-2px) scale(1.01)}
+@keyframes pulse{50%{transform:scale(1.04)}}@keyframes bounce{50%{transform:translateY(-6px)}}@keyframes glow{50%{box-shadow:0 0 28px #38bdf8}}
+.anim-pulse{animation:pulse 1.6s infinite}.anim-bounce{animation:bounce 1.4s infinite}.anim-glow{animation:glow 1.8s infinite}
+.stat{font-size:36px;font-weight:900}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #1e293b;text-align:start}
+.toast{position:fixed;bottom:20px;inset-inline-start:20px;background:#14532d;padding:12px 18px;border-radius:12px;display:none;z-index:9}
+@media(max-width:760px){.hero{padding:40px 14px}}
+</style></head><body>
+<div id="app"></div><div class="toast" id="toast"></div>
+<script>
+const $=s=>document.querySelector(s), app=$('#app');
+let lang=localStorage.lh_lang||'ar', me=null, prof=null, blocks=[], tab='links';
+const T={ar:{free:'كل الميزات مجانية — بدون خطط مدفوعة',login:'دخول',register:'إنشاء حساب',demo:'جرّب الحساب التجريبي',links:'الروابط',design:'التصميم',analytics:'التحليلات',audience:'الجمهور',shop:'المتجر',messages:'الرسائل',settings:'الإعدادات',share:'مشاركة وQR',add:'إضافة',save:'حفظ',title:'العنوان',url:'الرابط',preview:'معاينة حية',views:'المشاهدات',clicks:'النقرات',subs:'المشتركون',revenue:'الإيرادات'},
+en:{free:'Every feature is free — no paid plans',login:'Log in',register:'Create account',demo:'Try demo account',links:'Links',design:'Design',analytics:'Analytics',audience:'Audience',shop:'Shop',messages:'Messages',settings:'Settings',share:'Share & QR',add:'Add',save:'Save',title:'Title',url:'URL',preview:'Live preview',views:'Views',clicks:'Clicks',subs:'Subscribers',revenue:'Revenue'}};
+const t=k=>(T[lang]&&T[lang][k])||k;
+function setLang(l){lang=l;localStorage.lh_lang=l;document.documentElement.lang=l;document.documentElement.dir=l==='ar'?'rtl':'ltr';render()}
+async function api(path,opt={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...opt});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.status);return d}
+function toast(m){const e=$('#toast');e.textContent=m;e.style.display='block';setTimeout(()=>e.style.display='none',2600)}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function nav(){return `<div class="nav"><a class="logo" href="/" style="color:#fff;text-decoration:none">Link<span>Hub</span></a><div class="row" style="flex:0"><button class="ghost" onclick="setLang(lang==='ar'?'en':'ar')">${lang==='ar'?'EN':'عربي'}</button>${me?`<button class="ghost" onclick="logout()">Logout</button>`:`<a href="/admin"><button>${t('login')}</button></a>`}</div></div>`}
+async function render(){
+ const path=location.pathname;
+ if(path.startsWith('/u/'))return publicPage(path.split('/')[2]);
+ try{me=await api('/api/me')}catch(e){me=null}
+ if(path==='/admin')return me?admin():authPage();
+ app.innerHTML=nav()+`<section class="hero"><div>✨ ${t('free')}</div><h1>كل روابطك.<br>صفحة واحدة قوية.</h1><p>روابط، فيديو، متجر، فورمات، تحليلات، QR، رسائل، جدولة وقفل روابط — كله مجاناً.</p>
+ <p><a href="/admin"><button style="font-size:20px;padding:14px 28px">${t('register')}</button></a> <a href="/u/baraa"><button class="ghost" style="font-size:20px;padding:14px 28px">شوف مثال حي</button></a></p></section>
+ <div class="wrap"><div class="grid">${[['🔗','روابط وبلوكات','Link, text, image, video, social, form, product, FAQ, countdown, collections'],['🎨','تصميم كامل','Themes, wallpaper, buttons, fonts, colors, header layouts'],['📊','تحليلات','Views, clicks, referrers, devices, countries, CSV export'],['🛍️','متجر مجاني','Products, orders, discount codes, demo checkout'],['💬','رسائل وجمهور','Subscribers, inbox, broadcasts'],['🔒','تحكم متقدم','Scheduling, animation, prioritize, rules, locked links']].map(x=>`<div class="card"><h2>${x[0]} ${x[1]}</h2><p class="small">${x[2]}</p></div>`).join('')}</div></div>`;
+}
+function authPage(){app.innerHTML=nav()+`<div class="wrap" style="max-width:520px"><div class="card"><h1>${t('login')} / ${t('register')}</h1>
+<input id="name" placeholder="Name / الاسم" style="width:100%;margin:6px 0"><input id="email" placeholder="Email" style="width:100%;margin:6px 0"><input id="pw" type="password" placeholder="Password" style="width:100%;margin:6px 0"><input id="slug" placeholder="username / اسم المستخدم" style="width:100%;margin:6px 0">
+<div class="row"><button onclick="doAuth('login')">${t('login')}</button><button class="ghost" onclick="doAuth('register')">${t('register')}</button></div>
+<p><button class="ghost" style="width:100%" onclick="demo()">${t('demo')} (demo@linkhub.local)</button></p></div></div>`}
+async function doAuth(kind){try{await api('/api/auth/'+kind,{method:'POST',body:JSON.stringify({name:$('#name').value,email:$('#email').value,password:$('#pw').value,slug:$('#slug').value})});render()}catch(e){alert(e.message)}}
+async function demo(){$('#email').value='demo@linkhub.local';$('#pw').value='demo1234';doAuth('login')}
+async function logout(){await api('/api/auth/logout',{method:'POST'});location.href='/'}
+async function admin(){
+ if(!prof)prof=me.profiles[0];
+ blocks=await api(`/api/profiles/${prof.id}/blocks`);
+ const tabs=['links','design','analytics','audience','shop','messages','share','settings'];
+ app.innerHTML=nav()+`<div class="wrap"><div class="row"><h1 style="flex:2">Admin — ${esc(prof.name)}</h1>
+ <select onchange="switchProfile(this.value)">${me.profiles.map(p=>`<option value="${p.id}" ${p.id===prof.id?'selected':''}>@${esc(p.slug)}</option>`).join('')}</select>
+ <button class="ghost" onclick="newProfile()">+ Profile</button><a href="/u/${prof.slug}" target="_blank"><button>View /u/${esc(prof.slug)}</button></a></div>
+ <div class="tabs">${tabs.map(x=>`<button class="${tab===x?'on':''}" onclick="tab='${x}';admin()">${t(x)}</button>`).join('')}</div>
+ <div style="display:grid;grid-template-columns:1fr minmax(320px,420px);gap:20px;align-items:start" class="adminGrid"><div id="panel"></div><div><h3>${t('preview')}</h3><div id="preview"></div></div></div></div>`;
+ drawPreview(); panel();
+}
+function switchProfile(id){prof=me.profiles.find(p=>p.id==id);admin()}
+async function newProfile(){const name=prompt('Profile name');if(!name)return;const p=await api('/api/profiles',{method:'POST',body:JSON.stringify({name,slug:prompt('slug')||name})});me.profiles.push(p);prof=p;admin()}
+function phoneHTML(p,bs,products=[]){const s=p.settings;const radius=s.button_style==='pill'?'999px':s.button_style==='square'?'4px':'16px';
+ const bg=s.wallpaper==='solid'?s.bg:`linear-gradient(160deg,${s.bg},${s.bg2})`;
+ return `<div class="phone" style="background:${bg};font-family:${s.font==='serif'?'Georgia,serif':s.font==='mono'?'monospace':'system-ui'};text-align:${s.header_layout==='left'?'start':'center'}">
+ ${p.avatar?`<img class="avatar" src="${esc(p.avatar)}">`:`<div class="avatar">${esc(p.name[0]||'L')}</div>`}
+ <h2>${esc(p.name)} ${s.verified?'✔️':''}</h2><p>${esc(p.bio)}</p>
+ <div>${Object.entries(s.socials||{}).map(([k,v])=>v?`<a href="${esc(v)}" target="_blank" style="margin:4px">${esc(k)}</a>`:'').join('')}</div>
+ ${bs.map(b=>blockHTML(p,b,radius,s)).join('')}
+ ${products.map(pr=>`<div class="card" style="color:#111;background:#fff"><b>${esc(pr.name)}</b><br>$${pr.price}<br><button onclick="buy(${pr.id})">Buy / شراء</button></div>`).join('')}
+ <div class="card" style="background:#ffffff22"><b>اشترك ليصلك جديدي</b><div class="row"><input id="subEmail" placeholder="Email"><button onclick="subscribe('${p.slug}')">Subscribe</button></div></div>
+ <p class="small">Made with LinkHub — free</p></div>`}
+function blockHTML(p,b,radius,s){const style=`background:${s.button};color:${s.button_text};border-radius:${radius}`;
+ if(b.type==='text')return `<p>${esc(b.title)}</p>`;
+ if(b.type==='image')return `<img src="${esc(b.url)}" style="width:100%;border-radius:16px"><p>${esc(b.title)}</p>`;
+ if(b.type==='video'){const id=(b.url.match(/(?:v=|youtu.be\/)([\w-]+)/)||[])[1];return id?`<iframe width="100%" height="210" src="https://www.youtube.com/embed/${id}" frameborder="0" allowfullscreen style="border-radius:16px"></iframe>`:`<a class="plink" style="${style}" href="${esc(b.url)}">▶ ${esc(b.title)}</a>`}
+ if(b.type==='faq')return `<details class="card" style="color:#111;background:#fff;text-align:start"><summary><b>${esc(b.title)}</b></summary><p>${esc(b.data.answer||'')}</p></details>`;
+ if(b.type==='countdown')return `<div class="card" style="background:#ffffff22"><b>${esc(b.title)}</b><div class="stat" data-countdown="${esc(b.data.until||b.url)}">⏳</div></div>`;
+ if(b.type==='form')return `<div class="card" style="background:#ffffff22"><b>${esc(b.title)}</b><input id="f-${b.id}" placeholder="Email" style="width:100%;margin:8px 0"><button onclick="subscribe('${p.slug}','f-${b.id}')">Send</button></div>`;
+ if(b.type==='product')return `<a class="plink" style="${style}" href="${esc(b.url)}" target="_blank">🛍️ ${esc(b.title)} ${b.data.price?'$'+esc(b.data.price):''}</a>`;
+ return `<a class="plink anim-${esc(b.animation||'none')}" style="${style}" href="#" onclick="clickBlock(event,'${p.slug}',${b.id},${b.locked})">${b.locked?'🔒 ':''}${esc(b.title)}${b.collection?` <small>· ${esc(b.collection)}</small>`:''}</a>`}
+function drawPreview(){$('#preview').innerHTML=phoneHTML(prof,blocks.filter(b=>b.active));tickCountdowns()}
+function tickCountdowns(){document.querySelectorAll('[data-countdown]').forEach(e=>{const d=new Date(e.dataset.countdown)-Date.now();e.textContent=d>0?Math.floor(d/864e5)+'d '+Math.floor(d/36e5)%24+'h '+Math.floor(d/6e4)%60+'m':'Started!'})}
+setInterval(tickCountdowns,30000);
+async function clickBlock(e,slug,id,locked){e.preventDefault();let code='';if(locked)code=prompt('Enter code / أدخل الرمز')||'';
+ try{const r=await api(`/api/public/${slug}/click/${id}`,{method:'POST',body:JSON.stringify({code})});if(r.url)location.href=r.url}catch(err){alert(err.message)}}
+async function subscribe(slug,inputId){const email=document.getElementById(inputId||'subEmail')?.value;try{await api(`/api/public/${slug}/subscribe`,{method:'POST',body:JSON.stringify({email})});toast('Subscribed ✓')}catch(e){alert(e.message)}}
+async function buy(id){const email=prompt('Email for order');if(!email)return;const r=await api(`/api/public/${window._slug}/order`,{method:'POST',body:JSON.stringify({product_id:id,email,buyer:email,discount:prompt('Discount code (optional)')||''})});alert('Order #'+r.order_id+' total $'+r.total+'\n'+r.note)}
+async function publicPage(slug){window._slug=slug;try{const d=await api('/api/public/'+slug);document.title=d.profile.settings.seo_title||d.profile.name;
+ app.innerHTML=`<div style="padding:24px 10px">${phoneHTML(d.profile,d.blocks,d.products)}
+ <div style="max-width:390px;margin:14px auto" class="card"><b>Send a message / ابعت رسالة</b><input id="msgName" placeholder="Name" style="width:100%;margin:6px 0"><textarea id="msgBody" placeholder="Message" style="width:100%"></textarea><button onclick="sendMsg('${slug}')">Send</button>
+ <button class="ghost" onclick="sharePage()">Share</button></div></div>`;tickCountdowns()}catch(e){app.innerHTML=nav()+'<div class="wrap"><h1>Profile not found / private</h1></div>'}}
+async function sendMsg(slug){await api(`/api/public/${slug}/message`,{method:'POST',body:JSON.stringify({sender:$('#msgName').value,body:$('#msgBody').value})});toast('Sent ✓')}
+function sharePage(){navigator.share?navigator.share({url:location.href}):(navigator.clipboard.writeText(location.href),toast('Link copied ✓'))}
+
+async function panel(){const el=$('#panel');const s=prof.settings;
+ if(tab==='links'){el.innerHTML=`<div class="card"><h2>${t('add')} block</h2><div class="row">
+ <select id="btype">${['link','text','image','video','social','form','product','faq','countdown'].map(x=>`<option>${x}</option>`).join('')}</select>
+ <input id="btitle" placeholder="${t('title')}"><input id="burl" placeholder="${t('url')} / answer / date"></div>
+ <div class="row" style="margin-top:8px"><input id="bcol" placeholder="Collection"><input id="banim" placeholder="Animation: pulse/bounce/glow"><input id="blockcode" placeholder="Lock code (optional)"></div>
+ <div class="row" style="margin-top:8px"><label>Start <input id="bstart" type="datetime-local"></label><label>End <input id="bend" type="datetime-local"></label><label>Priority <input id="bprio" type="number" value="0"></label></div>
+ <p><button onclick="addBlock()">${t('add')}</button></p><p class="small">Drag blocks to reorder — اسحب للترتيب. Scheduling, animation, prioritize, lock & rules are free.</p></div>
+ <div id="blist">${blocks.map(b=>`<div class="block" draggable="true" data-id="${b.id}"><span>⠿</span><div style="flex:2"><b>${esc(b.title)}</b><br><small>${esc(b.type)} · ${esc(b.url)} ${b.collection?'· '+esc(b.collection):''} ${b.locked?'· 🔒':''}</small></div>
+ <button class="ghost" onclick="toggleBlock(${b.id},${b.active?0:1})">${b.active?'Hide':'Show'}</button><button class="ghost" onclick="editBlock(${b.id})">Edit</button><button class="danger" onclick="delBlock(${b.id})">✕</button></div>`).join('')}</div>`;
+  let drag;document.querySelectorAll('.block').forEach(x=>{x.ondragstart=()=>drag=x;x.ondragover=e=>{e.preventDefault();if(x!==drag)x.parentNode.insertBefore(drag,x)};x.ondragend=async()=>{const ids=[...document.querySelectorAll('.block')].map(y=>+y.dataset.id);await api(`/api/profiles/${prof.id}/reorder`,{method:'POST',body:JSON.stringify({ids})});admin()}})}
+ if(tab==='design'){el.innerHTML=`<div class="card"><h2>${t('design')}</h2>
+ ${[['theme','select',['midnight','sunset','forest','mono','candy']],['wallpaper','select',['gradient','solid']],['button_style','select',['rounded','pill','square']],['font','select',['system','serif','mono']],['header_layout','select',['center','left']]].map(([k,,opts])=>`<label>${k}<select id="s_${k}" style="width:100%;margin:4px 0">${opts.map(o=>`<option ${s[k]===o?'selected':''}>${o}</option>`).join('')}</select></label>`).join('')}
+ ${['bg','bg2','button','button_text'].map(k=>`<label>${k} <input type="color" id="s_${k}" value="${s[k]}"></label>`).join(' ')}
+ <input id="pname" value="${esc(prof.name)}" style="width:100%;margin:6px 0"><textarea id="pbio" style="width:100%">${esc(prof.bio)}</textarea>
+ <input id="pavatar" value="${esc(prof.avatar)}" placeholder="Avatar image URL" style="width:100%;margin:6px 0">
+ <div class="row">${['github','linkedin','instagram','x','youtube','tiktok','whatsapp'].map(k=>`<input id="soc_${k}" placeholder="${k}" value="${esc((s.socials||{})[k]||'')}">`).join('')}</div>
+ <p><button onclick="saveDesign()">${t('save')}</button></p></div>`}
+ if(tab==='analytics'){const a=await api(`/api/profiles/${prof.id}/analytics`);el.innerHTML=`<div class="grid">
+ ${[[t('views'),a.views],[t('clicks'),a.clicks],['CTR',a.ctr+'%'],[t('subs'),a.subscribers],[t('revenue'),'$'+a.revenue]].map(x=>`<div class="card"><div class="small">${x[0]}</div><div class="stat">${x[1]}</div></div>`).join('')}</div>
+ <div class="card"><canvas id="chart" width="700" height="240" style="width:100%"></canvas></div>
+ <div class="card"><h3>Top links</h3>${a.top_links.map(x=>`<p>${esc(x.title)} — ${x.clicks}</p>`).join('')||'<p class=small>No clicks yet</p>'}
+ <h3>Referrers / Devices / Countries</h3><p class="small">${esc(JSON.stringify({r:a.referrers,d:a.devices,c:a.countries}))}</p>
+ <a href="/api/profiles/${prof.id}/export.csv"><button>Export CSV</button></a> <button class="ghost" onclick="mediakit()">Media kit</button><pre id="mk" class="small"></pre></div>`;
+  const cv=$('#chart'),ctx=cv.getContext('2d');const days={};a.daily.forEach(d=>{days[d.day]=days[d.day]||{};days[d.day][d.kind]=d.n});const ks=Object.keys(days).slice(-14);const max=Math.max(1,...ks.map(k=>days[k].view||0));
+  ctx.fillStyle='#38bdf8';ks.forEach((k,i)=>{const h=(days[k].view||0)/max*200;ctx.fillRect(20+i*48,220-h,34,h);ctx.fillStyle='#fff';ctx.fillText(k.slice(5),20+i*48,238);ctx.fillStyle='#38bdf8'})}
+ if(tab==='audience'){const subs=await api(`/api/profiles/${prof.id}/subscribers`);el.innerHTML=`<div class="card"><h2>${t('audience')} (${subs.length})</h2>${subs.map(x=>`<p>${esc(x.email||x.phone)} <small>${new Date(x.ts*1000).toLocaleString()}</small></p>`).join('')||'<p class=small>None yet</p>'}</div>`}
+ if(tab==='shop'){const [prods,orders,disc]=await Promise.all(['products','orders','discounts'].map(c=>api(`/api/profiles/${prof.id}/${c}`)));
+  el.innerHTML=`<div class="card"><h2>${t('shop')}</h2><div class="row"><input id="prname" placeholder="Product"><input id="prprice" type="number" placeholder="Price"><input id="prdesc" placeholder="Description"></div><p><button onclick="addProduct()">${t('add')}</button></p>
+  ${prods.map(p=>`<p><b>${esc(p.name)}</b> $${p.price} <button class="danger" onclick="delColl('products',${p.id})">✕</button></p>`).join('')}
+  <h3>Discount codes</h3><div class="row"><input id="dcode" placeholder="CODE"><input id="dpct" type="number" placeholder="%"></div><p><button onclick="addDiscount()">${t('add')}</button></p>${disc.map(d=>`<p>${esc(d.code)} −${d.percent}%</p>`).join('')}
+  <h3>Orders</h3>${orders.map(o=>`<p>#${o.id} ${esc(o.product||'')} — $${o.total} · ${esc(o.email)} · ${esc(o.status)}</p>`).join('')||'<p class=small>None</p>'}</div>`}
+ if(tab==='messages'){const [msgs,bc]=await Promise.all([api(`/api/profiles/${prof.id}/messages`),api(`/api/profiles/${prof.id}/broadcasts`)]);
+  el.innerHTML=`<div class="card"><h2>${t('messages')}</h2>${msgs.map(m=>`<p><b>${esc(m.sender)}</b> (${m.direction}): ${esc(m.body)}</p>`).join('')||'<p class=small>Inbox empty</p>'}
+  <div class="row"><input id="reply" placeholder="Reply / broadcast message"><button onclick="replyMsg()">Send</button></div>
+  <h3>Broadcasts</h3>${bc.map(b=>`<p>${esc(b.title)}: ${esc(b.body)}</p>`).join('')}</div>`}
+ if(tab==='share'){const url=location.origin+'/u/'+prof.slug;const shorts=await api(`/api/profiles/${prof.id}/shortlinks`);
+  el.innerHTML=`<div class="card" style="text-align:center"><h2>${t('share')}</h2><p><a href="${url}">${url}</a></p>
+  <img src="/api/qr?text=${encodeURIComponent(url)}" width="240" style="background:#fff;border-radius:16px;padding:8px">
+  <p><button onclick="navigator.clipboard.writeText('${url}');toast('Copied ✓')">Copy link</button> <a href="/api/qr?text=${encodeURIComponent(url)}" download="linkhub-qr.svg"><button class="ghost">Download QR</button></a></p>
+  <h3>Business card</h3><div class="card" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff"><h2>${esc(prof.name)}</h2><p>${esc(prof.bio)}</p><p>${url}</p></div>
+  <h3>Short links</h3><div class="row"><input id="shorturl" placeholder="Long URL"><button onclick="addShort()">Shorten</button></div>
+  ${shorts.map(x=>`<p><a href="/s/${x.code}">/s/${x.code}</a> → ${esc(x.url)} (${x.clicks} clicks)</p>`).join('')}</div>`}
+ if(tab==='settings'){el.innerHTML=`<div class="card"><h2>${t('settings')}</h2>
+ <label>Slug<input id="setslug" value="${esc(prof.slug)}" style="width:100%;margin:4px 0"></label>
+ <label>SEO title<input id="seot" value="${esc(s.seo_title)}" style="width:100%;margin:4px 0"></label>
+ <label>SEO description<textarea id="seod" style="width:100%">${esc(s.seo_description)}</textarea></label>
+ <label>Visibility<select id="vis" style="width:100%"><option ${s.visibility==='public'?'selected':''}>public</option><option ${s.visibility==='private'?'selected':''}>private</option></select></label>
+ <label><input type="checkbox" id="sens" ${s.sensitive?'checked':''}> Sensitive-content warning</label>
+ <p><button onclick="saveSettings()">${t('save')}</button> <button class="danger" onclick="delProfile()">Delete profile</button></p></div>`}
+}
+async function addBlock(){const type=$('#btype').value;const data=type==='faq'?{answer:$('#burl').value}:type==='countdown'?{until:$('#burl').value}:{};
+ await api(`/api/profiles/${prof.id}/blocks`,{method:'POST',body:JSON.stringify({type,title:$('#btitle').value,url:type==='faq'?'':$('#burl').value,data,collection:$('#bcol').value,animation:$('#banim').value,lock_code:$('#blockcode').value,starts_at:$('#bstart').value?new Date($('#bstart').value).toISOString():'',ends_at:$('#bend').value?new Date($('#bend').value).toISOString():'',priority:+$('#bprio').value,rules:{free:true}})});admin()}
+async function toggleBlock(id,active){await api('/api/blocks/'+id,{method:'PUT',body:JSON.stringify({active:!!active})});admin()}
+async function editBlock(id){const b=blocks.find(x=>x.id===id);const title=prompt('Title',b.title);if(title===null)return;const url=prompt('URL',b.url);await api('/api/blocks/'+id,{method:'PUT',body:JSON.stringify({title,url})});admin()}
+async function delBlock(id){if(confirm('Delete?')){await api('/api/blocks/'+id,{method:'DELETE'});admin()}}
+async function saveDesign(){const s={...prof.settings};['theme','wallpaper','button_style','font','header_layout','bg','bg2','button','button_text'].forEach(k=>s[k]=$('#s_'+k).value);
+ s.socials={};['github','linkedin','instagram','x','youtube','tiktok','whatsapp'].forEach(k=>s.socials[k]=$('#soc_'+k).value);
+ const themes={midnight:['#0b1020','#123a5c'],sunset:['#431407','#9a3412'],forest:['#052e16','#166534'],mono:['#111111','#444444'],candy:['#500724','#9d174d']};
+ if(themes[s.theme]&&confirm('Apply theme colors?'))[s.bg,s.bg2]=themes[s.theme];
+ prof=await api('/api/profiles/'+prof.id,{method:'PUT',body:JSON.stringify({name:$('#pname').value,bio:$('#pbio').value,avatar:$('#pavatar').value,settings:s})});toast('Saved ✓');admin()}
+async function saveSettings(){const s={...prof.settings,seo_title:$('#seot').value,seo_description:$('#seod').value,visibility:$('#vis').value,sensitive:$('#sens').checked};
+ prof=await api('/api/profiles/'+prof.id,{method:'PUT',body:JSON.stringify({slug:$('#setslug').value,settings:s})});toast('Saved ✓');admin()}
+async function delProfile(){if(confirm('Delete this profile?')){await api('/api/profiles/'+prof.id,{method:'DELETE'});prof=null;render()}}
+async function addProduct(){await api(`/api/profiles/${prof.id}/products`,{method:'POST',body:JSON.stringify({name:$('#prname').value,price:+$('#prprice').value,description:$('#prdesc').value,stock:99,active:1})});admin()}
+async function addDiscount(){await api(`/api/profiles/${prof.id}/discounts`,{method:'POST',body:JSON.stringify({code:$('#dcode').value,percent:+$('#dpct').value})});admin()}
+async function delColl(c,id){await api(`/api/profiles/${prof.id}/${c}/${id}`,{method:'DELETE'});admin()}
+async function replyMsg(){await api(`/api/profiles/${prof.id}/messages`,{method:'POST',body:JSON.stringify({body:$('#reply').value})});
+ const r=await api(`/api/profiles/${prof.id}/broadcasts`,{method:'POST',body:JSON.stringify({title:'Update',body:$('#reply').value,audience:'subscribers'})});toast('Broadcast queued to '+r.recipients);admin()}
+async function addShort(){await api(`/api/profiles/${prof.id}/shortlinks`,{method:'POST',body:JSON.stringify({url:$('#shorturl').value})});admin()}
+async function mediakit(){const m=await api(`/api/profiles/${prof.id}/mediakit`);$('#mk').textContent=JSON.stringify(m.stats,null,1)}
+setLang(lang);
+</script></body></html>
