@@ -112,24 +112,27 @@ const FAQS={ar:[['هل LinkHub مجاني فعلاً؟','نعم، كل المي�
 en:[['Is LinkHub really free?','Yes — every feature is open for free: design, analytics, shop, scheduling and locking. No paid plan, no credit card.'],['What do I need to start?','A name, email, password and username. Your page is ready in two minutes and you can add links right away.'],['Can I make more than one page?','Yes, one account can hold several profiles, each with its own link, design and links.'],['How do I share my page?','Copy your page link into your bio, download the QR code, or make a business card from the Share tab.']]};
 const t=k=>(T[lang]&&T[lang][k])||k;
 function setLang(l){lang=l;localStorage.lh_lang=l;document.documentElement.lang=l;document.documentElement.dir=l==='ar'?'rtl':'ltr';render()}
-async function api(path,opt={}){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...opt});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.status);return d}
+async function api(path,opt={}){const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),12000);let r;try{r=await fetch(path,{headers:{'Content-Type':'application/json'},signal:ctl.signal,...opt})}catch(e){clearTimeout(timer);throw new Error(e.name==='AbortError'?(lang==='ar'?'الطلب أخد وقت طويل، جرّب مرة ثانية':'Request timed out, please retry'):(lang==='ar'?'ما في اتصال، جرّب مرة ثانية':'Connection failed, please retry'))}clearTimeout(timer);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.status);return d}
 function toast(m){const e=$('#toast');e.textContent=m;e.style.display='block';setTimeout(()=>e.style.display='none',2600)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function nav(){return `<div class="nav"><a class="logo" dir="ltr" href="/"><span class="mark">🔗</span>Link<span>Hub</span></a>
 <div class="navlinks"><a class="nl" href="/#how">${t('howT')}</a><a class="nl" href="/#features">${t('featT')}</a><a class="nl" href="/u/baraa">${t('seeDemo')}</a>
 <button class="ghost" onclick="setLang(lang==='ar'?'en':'ar')">${lang==='ar'?'EN':'عربي'}</button>
-${me?`<a href="/admin"><button>${t('dashT')}</button></a><button class="ghost" onclick="logout()">${t('logout')}</button>`:`<a href="/admin?mode=login"><button class="ghost">${t('login')}</button></a><a href="/admin?mode=register"><button>${t('claim')}</button></a>`}</div></div>`}
+${me?`<a href="/admin"><button>${t('dashT')}</button></a><button class="ghost" onclick="logout()">${t('logout')}</button>`:`<a href="/login"><button class="ghost">${t('login')}</button></a><a href="/register"><button>${t('claim')}</button></a>`}</div></div>`}
 function claimForm(id){return `<form class="claim" onsubmit="event.preventDefault();claimGo('${id}')"><span class="pre">linkhub…/u/</span><input id="${id}" placeholder="${t('claimPh')}" autocomplete="off"><button type="submit">${t('claim')} ←</button></form>`}
-function claimGo(id){const v=document.getElementById(id).value.trim();location.href='/admin?mode=register'+(v?'&slug='+encodeURIComponent(v):'')}
+function claimGo(id){const v=document.getElementById(id).value.trim();location.href='/register'+(v?'?slug='+encodeURIComponent(v):'')}
 function demoPhone(){return `<div class="phoneWrap"><div class="phoneGlow"></div><div class="phone" style="background:linear-gradient(165deg,#254f1a,#3d7a2a)">
 <div class="avatar">B</div><h2 style="margin:14px 0 4px">Baraa Abu Musameh ✔️</h2><p class="small" style="color:#c7d8f2;margin:0 0 16px">AI Engineer & Full-Stack Developer</p>
 ${[['🌐','Portfolio — موقعي'],['🚀','FlowMind'],['🧠','LLM Personal Memory'],['📊','InsightAI — محلل البيانات']].map(x=>`<a class="plink" style="background:#fff;color:#0b1526;border-radius:15px" href="/u/baraa">${x[0]} ${x[1]}</a>`).join('')}
 <p class="small" style="margin-top:16px;color:#e6f0dc">${t('madeWith')}</p></div></div>`}
-async function render(){
+let meChecked=false;
+async function fetchMe(){try{const d=await api('/api/me');me=d&&d.user?d:null}catch(e){me=null}meChecked=true;return me}
+function render(){
  const path=location.pathname;
  if(path.startsWith('/u/'))return publicPage(path.split('/')[2]);
- try{me=await api('/api/me')}catch(e){me=null}
- if(path==='/admin')return me?admin():authPage();
+ if(path==='/register'||path==='/login'){authPage();if(!meChecked)fetchMe().then(()=>{const n=document.querySelector('.nav');if(n&&me)n.outerHTML=nav()});return}
+ if(path==='/admin'){if(me)return admin();authPage();fetchMe().then(()=>{if(me)admin()});return}
+ if(!meChecked)fetchMe().then(()=>{const n=document.querySelector('.nav');if(n&&me)n.outerHTML=nav()});
  app.innerHTML=nav()+`
  <section class="hero"><div class="heroGrid"><div>
   <span class="badge">✨ ${t('free')}</span>
@@ -151,10 +154,10 @@ async function render(){
  <div class="ctaBand"><div class="ctaInner"><h2>${t('ctaT')}</h2><p>${t('ctaP')}</p>
   <div style="display:flex;justify-content:center">${claimForm('claim2')}</div></div></div>
  <footer><a class="logo" dir="ltr" href="/" style="justify-content:center;font-size:22px"><span class="mark" style="width:30px;height:30px;font-size:16px">🔗</span>Link<span>Hub</span></a>
- <p>${t('free')} · <a href="/u/baraa">${t('seeDemo')}</a> · <a href="/admin?mode=register">${t('claim')}</a></p></footer>`;
+ <p>${t('free')} · <a href="/u/baraa">${t('seeDemo')}</a> · <a href="/register">${t('claim')}</a></p></footer>`;
 }
 let authMode='register';
-function authPage(){const q=new URLSearchParams(location.search);authMode=q.get('mode')==='login'?'login':'register';const slug=q.get('slug')||'';
+function authPage(){const q=new URLSearchParams(location.search);authMode=(location.pathname==='/login'||q.get('mode')==='login')?'login':'register';const slug=q.get('slug')||'';
  app.innerHTML=nav()+`<div class="authGrid"><div>
   <span class="badge">✨ ${t('free')}</span><h1 style="font-size:clamp(32px,5vw,50px);margin:16px 0 10px">${t('h1a')}<br><span style="color:var(--acc);text-decoration:underline;text-decoration-color:var(--lime);text-decoration-thickness:7px;text-underline-offset:7px">${t('h1b')}</span></h1>
   <p class="small" style="font-size:18px">${t('authSub')}</p>
@@ -170,19 +173,20 @@ function authPage(){const q=new URLSearchParams(location.search);authMode=q.get(
   <p><button class="ghost" style="width:100%" onclick="demo()">▶ ${t('demo')}</button></p>
   <p class="small" style="text-align:center">${t('free')}</p></div></div>`}
 function setMode(m){authMode=m;$('#mReg').classList.toggle('on',m==='register');$('#mLog').classList.toggle('on',m==='login');$('#regFields').style.display=m==='register'?'block':'none';$('#authBtn').textContent=m==='register'?t('claim'):t('login')}
-async function doAuth(){try{await api('/api/auth/'+authMode,{method:'POST',body:JSON.stringify({name:$('#name')?.value,email:$('#email').value,password:$('#pw').value,slug:$('#slug')?.value})});location.href='/admin'}catch(e){alert(e.message)}}
+async function doAuth(){const btn=$('#authBtn');if(btn&&btn.disabled)return;if(btn){btn.disabled=true;btn.textContent='…'}try{await api('/api/auth/'+authMode,{method:'POST',body:JSON.stringify({name:$('#name')?.value,email:$('#email').value,password:$('#pw').value,slug:$('#slug')?.value})});location.href='/admin'}catch(e){alert(e.message);if(btn){btn.disabled=false;btn.textContent=authMode==='register'?t('claim'):t('login')}}}
 async function demo(){$('#email').value='demo@linkhub.local';$('#pw').value='demo1234';authMode='login';doAuth()}
-async function logout(){await api('/api/auth/logout',{method:'POST'});location.href='/'}
-async function admin(){
+async function logout(){try{await api('/api/auth/logout',{method:'POST'})}catch(e){}me=null;meChecked=true;location.href='/'}
+let blocksFor=null;
+async function admin(force){
  if(!prof||!me.profiles.find(p=>p.id===prof.id))prof=me.profiles[0];
- blocks=await api(`/api/profiles/${prof.id}/blocks`);
+ if(force||blocksFor!==prof.id){const el=$('#panel');if(el)el.innerHTML='<div class="card">…</div>';blocks=await api(`/api/profiles/${prof.id}/blocks`);blocksFor=prof.id}
  const tabs=[['links','🔗'],['design','🎨'],['analytics','📊'],['audience','👥'],['shop','🛍️'],['messages','💬'],['share','📱'],['settings','⚙️']];
  const url=location.origin+'/u/'+prof.slug;
  app.innerHTML=nav()+`<div class="adminShell">
  <aside class="side"><div class="profCard"><div class="avatar" style="width:64px;height:64px;font-size:27px">${esc((prof.name||'L')[0])}</div>
  <b>${esc(prof.name)}</b><br><span class="small" dir="ltr">@${esc(prof.slug)}</span>
  <div style="margin-top:10px"><a href="/u/${prof.slug}" target="_blank"><button class="ghost" style="width:auto;display:inline-flex">↗ ${t('viewPage')}</button></a></div></div>
- <nav>${tabs.map(([x,ic])=>`<button class="${tab===x?'on':''}" onclick="tab='${x}';admin()">${ic} ${t(x)}</button>`).join('')}</nav>
+ <nav>${tabs.map(([x,ic])=>`<button data-tab="${x}" class="${tab===x?'on':''}" onclick="tab='${x}';document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));panel()">${ic} ${t(x)}</button>`).join('')}</nav>
  <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px">
  <select onchange="switchProfile(this.value)" style="width:100%;margin-bottom:8px">${me.profiles.map(p=>`<option value="${p.id}" ${p.id===prof.id?'selected':''}>@${esc(p.slug)}</option>`).join('')}</select>
  <button onclick="newProfile()">＋ ${lang==='ar'?'صفحة جديدة':'New page'}</button>
@@ -207,7 +211,7 @@ function phoneHTML(p,bs,products=[]){const s=p.settings;const radius=s.button_st
  ${bs.map(b=>blockHTML(p,b,radius,s)).join('')}
  ${products.map(pr=>`<div class="card" style="color:#111;background:#fff;text-align:center"><b>${esc(pr.name)}</b><br>${pr.price?'$'+pr.price:''}<br><button onclick="buy(${pr.id})">${lang==='ar'?'اطلب':'Order'}</button></div>`).join('')}
  <div class="card" style="background:#ffffff1c;border-color:#ffffff33;text-align:start"><b>✉️ ${t('subscribeT')}</b><div class="row" style="margin-top:8px"><input id="subEmail" placeholder="${t('email')}" style="flex:2"><button onclick="subscribe('${p.slug}')">${t('send')}</button></div></div>
- <p class="small" style="margin-top:16px"><a href="/admin?mode=register" style="color:#c7d8f2">${t('madeWith')}</a></p></div>`}
+ <p class="small" style="margin-top:16px"><a href="/register" style="color:#c7d8f2">${t('madeWith')}</a></p></div>`}
 function blockHTML(p,b,radius,s){const style=`background:${s.button};color:${s.button_text};border-radius:${radius}`;
  if(b.type==='text')return `<p style="font-weight:700">${esc(b.title)}</p>`;
  if(b.type==='image')return `<img src="${esc(b.url)}" alt="${esc(b.title)}" style="width:100%;border-radius:16px"><p>${esc(b.title)}</p>`;
@@ -224,18 +228,21 @@ async function clickBlock(e,slug,id,locked){e.preventDefault();let code='';if(lo
  try{const r=await api(`/api/public/${slug}/click/${id}`,{method:'POST',body:JSON.stringify({code})});if(r.url)location.href=r.url}catch(err){alert(err.message)}}
 async function subscribe(slug,inputId){const email=document.getElementById(inputId||'subEmail')?.value;try{await api(`/api/public/${slug}/subscribe`,{method:'POST',body:JSON.stringify({email})});toast('✓')}catch(e){alert(e.message)}}
 async function buy(id){const email=prompt(t('email'));if(!email)return;const r=await api(`/api/public/${window._slug}/order`,{method:'POST',body:JSON.stringify({product_id:id,email,buyer:email,discount:prompt(lang==='ar'?'كود خصم (اختياري)':'Discount code (optional)')||''})});alert('Order #'+r.order_id+' total $'+r.total+'\n'+r.note)}
-async function publicPage(slug){window._slug=slug;try{const d=await api('/api/public/'+slug);document.title=d.profile.settings.seo_title||d.profile.name+' — LinkHub';
+async function publicPage(slug){window._slug=slug;app.innerHTML=nav()+'<div class="wrap" style="text-align:center;padding:70px 20px">…</div>';try{const d=await api('/api/public/'+slug);document.title=d.profile.settings.seo_title||d.profile.name+' — LinkHub';
  app.innerHTML=`<button class="shareBtn" onclick="sharePage()">↗ ${lang==='ar'?'مشاركة':'Share'}</button><div class="pubWrap">${phoneHTML(d.profile,d.blocks,d.products)}
  <div class="card" style="margin-top:16px"><b>💬 ${t('sendMsg')}</b>
  <div class="field"><input id="msgName" placeholder="${t('yourName')}"></div>
  <div class="field"><textarea id="msgBody" placeholder="${t('yourMsg')}" rows="3" style="width:100%"></textarea></div>
  <button class="big" style="width:100%" onclick="sendMsg('${slug}')">${t('send')}</button></div>
- <p style="text-align:center"><a href="/admin?mode=register"><button class="ghost">${t('claim')}</button></a></p></div>`;tickCountdowns()}
- catch(e){app.innerHTML=nav()+`<div class="wrap" style="text-align:center;padding:70px 20px"><h1>${t('notFound')}</h1><p><a href="/admin?mode=register"><button class="big">${t('claim')}</button></a></p></div>`}}
+ <p style="text-align:center"><a href="/register"><button class="ghost">${t('claim')}</button></a></p></div>`;tickCountdowns()}
+ catch(e){app.innerHTML=nav()+`<div class="wrap" style="text-align:center;padding:70px 20px"><h1>${t('notFound')}</h1><p><a href="/register"><button class="big">${t('claim')}</button></a></p></div>`}}
 async function sendMsg(slug){await api(`/api/public/${slug}/message`,{method:'POST',body:JSON.stringify({sender:$('#msgName').value,body:$('#msgBody').value})});toast('✓')}
 function sharePage(){navigator.share?navigator.share({url:location.href}):(navigator.clipboard.writeText(location.href),toast(t('copy')+' ✓'))}
 
-async function panel(){const el=$('#panel');const s=prof.settings;
+async function panel(){const el=$('#panel');if(!el)return;const s=prof.settings;
+ if(['analytics','audience','shop','messages','share'].includes(tab))el.innerHTML='<div class="card" style="text-align:center;padding:34px">…</div>';
+ try{await panelInner(el,s)}catch(e){el.innerHTML=`<div class="card" style="text-align:center;padding:34px"><p>${esc(e.message)}</p><button onclick="panel()">${lang==='ar'?'جرّب مرة ثانية':'Retry'}</button></div>`}}
+async function panelInner(el,s){
  if(tab==='links'){el.innerHTML=`<div class="card"><h2 style="margin-top:0">${t('addLink')}</h2>
  <div class="row"><select id="btype" style="flex:0;min-width:130px">${['link','text','image','video','social','form','product','faq','countdown'].map(x=>`<option>${x}</option>`).join('')}</select>
  <input id="btitle" placeholder="${t('title')} — ${lang==='ar'?'مثال: موقعي':'e.g. My website'}" style="flex:2"><input id="burl" placeholder="${t('url')} / ${lang==='ar'?'الجواب / التاريخ':'answer / date'}" style="flex:2;direction:ltr;text-align:left"></div>
@@ -247,7 +254,7 @@ async function panel(){const el=$('#panel');const s=prof.settings;
  <h3>${t('links')} (${blocks.length})</h3>
  <div id="blist">${blocks.map(b=>`<div class="block" draggable="true" data-id="${b.id}"><span title="drag">⠿</span><div style="flex:2;min-width:160px"><b>${esc(b.title)}</b><br><small class="small">${esc(b.type)} · ${esc(b.url)} ${b.collection?'· '+esc(b.collection):''} ${b.locked?'· 🔒':''} ${b.active?'':'· '+(lang==='ar'?'مخفي':'hidden')}</small></div>
  <button class="ghost" onclick="toggleBlock(${b.id},${b.active?0:1})">${b.active?(lang==='ar'?'إخفاء':'Hide'):(lang==='ar'?'إظهار':'Show')}</button><button class="ghost" onclick="editBlock(${b.id})">${lang==='ar'?'تعديل':'Edit'}</button><button class="danger" onclick="delBlock(${b.id})">✕</button></div>`).join('')||`<p class="small">${lang==='ar'?'لسا ما في روابط — ضيف أول رابط من فوق.':'No links yet — add your first one above.'}</p>`}</div>`;
-  let drag;document.querySelectorAll('.block').forEach(x=>{x.ondragstart=()=>drag=x;x.ondragover=e=>{e.preventDefault();if(x!==drag)x.parentNode.insertBefore(drag,x)};x.ondragend=async()=>{const ids=[...document.querySelectorAll('.block')].map(y=>+y.dataset.id);await api(`/api/profiles/${prof.id}/reorder`,{method:'POST',body:JSON.stringify({ids})});admin()}})}
+  let drag;document.querySelectorAll('.block').forEach(x=>{x.ondragstart=()=>drag=x;x.ondragover=e=>{e.preventDefault();if(x!==drag)x.parentNode.insertBefore(drag,x)};x.ondragend=async()=>{const ids=[...document.querySelectorAll('.block')].map(y=>+y.dataset.id);await api(`/api/profiles/${prof.id}/reorder`,{method:'POST',body:JSON.stringify({ids})});admin(true)}})}
  if(tab==='design'){el.innerHTML=`<div class="card"><h2 style="margin-top:0">🎨 ${t('design')}</h2>
  <div class="field"><label>${t('name')}</label><input id="pname" value="${esc(prof.name)}"></div>
  <div class="field"><label>${lang==='ar'?'نبذة قصيرة':'Short bio'}</label><textarea id="pbio" style="width:100%">${esc(prof.bio)}</textarea></div>
@@ -292,17 +299,17 @@ async function panel(){const el=$('#panel');const s=prof.settings;
 }
 async function addBlock(){const type=$('#btype').value;const data=type==='faq'?{answer:$('#burl').value}:type==='countdown'?{until:$('#burl').value}:{};
  if(!$('#btitle').value.trim()){alert(lang==='ar'?'اكتب عنوان الرابط أولاً':'Write a title first');return}
- await api(`/api/profiles/${prof.id}/blocks`,{method:'POST',body:JSON.stringify({type,title:$('#btitle').value,url:type==='faq'?'':$('#burl').value,data,collection:$('#bcol').value,animation:$('#banim').value,lock_code:$('#blockcode').value,starts_at:$('#bstart').value?new Date($('#bstart').value).toISOString():'',ends_at:$('#bend').value?new Date($('#bend').value).toISOString():'',priority:+$('#bprio').value,rules:{free:true}})});toast('✓');admin()}
-async function toggleBlock(id,active){await api('/api/blocks/'+id,{method:'PUT',body:JSON.stringify({active:!!active})});admin()}
-async function editBlock(id){const b=blocks.find(x=>x.id===id);const title=prompt(t('title'),b.title);if(title===null)return;const url=prompt(t('url'),b.url);await api('/api/blocks/'+id,{method:'PUT',body:JSON.stringify({title,url})});admin()}
-async function delBlock(id){if(confirm(lang==='ar'?'حذف هالرابط؟':'Delete this link?')){await api('/api/blocks/'+id,{method:'DELETE'});admin()}}
+ await api(`/api/profiles/${prof.id}/blocks`,{method:'POST',body:JSON.stringify({type,title:$('#btitle').value,url:type==='faq'?'':$('#burl').value,data,collection:$('#bcol').value,animation:$('#banim').value,lock_code:$('#blockcode').value,starts_at:$('#bstart').value?new Date($('#bstart').value).toISOString():'',ends_at:$('#bend').value?new Date($('#bend').value).toISOString():'',priority:+$('#bprio').value,rules:{free:true}})});toast('✓');admin(true)}
+async function toggleBlock(id,active){await api('/api/blocks/'+id,{method:'PUT',body:JSON.stringify({active:!!active})});admin(true)}
+async function editBlock(id){const b=blocks.find(x=>x.id===id);const title=prompt(t('title'),b.title);if(title===null)return;const url=prompt(t('url'),b.url);await api('/api/blocks/'+id,{method:'PUT',body:JSON.stringify({title,url})});admin(true)}
+async function delBlock(id){if(confirm(lang==='ar'?'حذف هالرابط؟':'Delete this link?')){await api('/api/blocks/'+id,{method:'DELETE'});admin(true)}}
 async function saveDesign(){const s={...prof.settings};['theme','wallpaper','button_style','font','header_layout','bg','bg2','button','button_text'].forEach(k=>s[k]=$('#s_'+k).value);
  s.socials={};['github','linkedin','instagram','x','youtube','tiktok','whatsapp'].forEach(k=>s.socials[k]=$('#soc_'+k).value);
  const themes={midnight:['#254f1a','#3d7a2a'],sunset:['#431407','#9a3412'],forest:['#052e16','#166534'],mono:['#111111','#444444'],candy:['#500724','#9d174d']};
  if(themes[s.theme]&&confirm(lang==='ar'?'تطبيق ألوان الثيم؟':'Apply theme colors?'))[s.bg,s.bg2]=themes[s.theme];
- prof=await api('/api/profiles/'+prof.id,{method:'PUT',body:JSON.stringify({name:$('#pname').value,bio:$('#pbio').value,avatar:$('#pavatar').value,settings:s})});toast(t('save')+' ✓');admin()}
+ prof=await api('/api/profiles/'+prof.id,{method:'PUT',body:JSON.stringify({name:$('#pname').value,bio:$('#pbio').value,avatar:$('#pavatar').value,settings:s})});toast(t('save')+' ✓');admin(true)}
 async function saveSettings(){const s={...prof.settings,seo_title:$('#seot').value,seo_description:$('#seod').value,visibility:$('#vis').value,sensitive:$('#sens').checked};
- prof=await api('/api/profiles/'+prof.id,{method:'PUT',body:JSON.stringify({slug:$('#setslug').value,settings:s})});toast(t('save')+' ✓');admin()}
+ prof=await api('/api/profiles/'+prof.id,{method:'PUT',body:JSON.stringify({slug:$('#setslug').value,settings:s})});toast(t('save')+' ✓');admin(true)}
 async function delProfile(){if(confirm(lang==='ar'?'حذف هالصفحة نهائياً؟':'Delete this profile permanently?')){await api('/api/profiles/'+prof.id,{method:'DELETE'});prof=null;render()}}
 async function addProduct(){await api(`/api/profiles/${prof.id}/products`,{method:'POST',body:JSON.stringify({name:$('#prname').value,price:+$('#prprice').value,description:$('#prdesc').value,stock:99,active:1})});admin()}
 async function addDiscount(){await api(`/api/profiles/${prof.id}/discounts`,{method:'POST',body:JSON.stringify({code:$('#dcode').value,percent:+$('#dpct').value})});admin()}

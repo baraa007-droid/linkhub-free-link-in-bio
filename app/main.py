@@ -1,17 +1,30 @@
 """LinkHub — free link-in-bio platform. Original implementation, all features free."""
-import csv, hashlib, hmac, io, json, os, re, secrets, sqlite3, time
+import csv, hashlib, hmac, io, json, os, re, secrets, sqlite3, threading, time
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import FastAPI, Request, Response
+from fastapi import Body, FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 BASE = Path(__file__).parent
 DB_PATH = os.environ.get("DATABASE_PATH") or ("/tmp/linkhub.db" if os.environ.get("VERCEL") else str(BASE.parent / "linkhub.db"))
 app = FastAPI(title="LinkHub", version="1.0.0")
+@app.on_event("startup")
+async def _widen_threadpool():
+    from anyio import to_thread
+    to_thread.current_default_thread_limiter().total_tokens = 100
 
+_local = threading.local()
+class _Conn(sqlite3.Connection):
+    def close(self): pass  # thread-local connection is reused; closing would break later calls
 def db():
-    c = sqlite3.connect(DB_PATH); c.row_factory = sqlite3.Row; return c
+    c = getattr(_local, "conn", None)
+    if c is None:
+        c = sqlite3.connect(DB_PATH, timeout=5, isolation_level=None, check_same_thread=False, factory=_Conn)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL"); c.execute("PRAGMA synchronous=NORMAL"); c.execute("PRAGMA busy_timeout=5000")
+        _local.conn = c
+    return c
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, email TEXT UNIQUE, name TEXT, pw TEXT, created REAL);
@@ -26,6 +39,11 @@ CREATE TABLE IF NOT EXISTS discounts(id INTEGER PRIMARY KEY, profile_id INTEGER,
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, profile_id INTEGER, sender TEXT, body TEXT, direction TEXT, ts REAL, read INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS broadcasts(id INTEGER PRIMARY KEY, profile_id INTEGER, title TEXT, body TEXT, audience TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS shortlinks(code TEXT PRIMARY KEY, profile_id INTEGER, url TEXT, clicks INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS idx_blocks_profile ON blocks(profile_id, position, id);
+CREATE INDEX IF NOT EXISTS idx_events_profile ON events(profile_id, kind, ts);
+CREATE INDEX IF NOT EXISTS idx_profiles_user ON profiles(user_id);
+CREATE INDEX IF NOT EXISTS idx_messages_profile ON messages(profile_id, id);
+CREATE INDEX IF NOT EXISTS idx_subscribers_profile ON subscribers(profile_id);
 """
 DEFAULT_SETTINGS = {"theme":"midnight","wallpaper":"gradient","bg":"#254f1a","bg2":"#3d7a2a","button":"#ffffff","button_text":"#254f1a","button_style":"rounded","font":"system","header_layout":"center","seo_title":"","seo_description":"","visibility":"public","sensitive":False,"verified":True,"socials":{},"language":"ar"}
 
@@ -43,11 +61,14 @@ def init():
         c.execute("INSERT INTO products(profile_id,name,price,description) VALUES(?,?,?,?)",(pid,"استشارة مشروع — Project consultation",0,"جلسة تعريفية مجانية"))
     c.commit(); c.close()
 
+_hash_sem = threading.Semaphore(2)
+def _scrypt(p,salt):
+    with _hash_sem: return hashlib.scrypt(p.encode(),salt=salt,n=16384,r=8,p=1).hex()
 def hash_pw(p):
-    salt=secrets.token_hex(16); h=hashlib.scrypt(p.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex(); return f"{salt}${h}"
+    salt=secrets.token_hex(16); return f"{salt}${_scrypt(p,bytes.fromhex(salt))}"
 def check_pw(p,stored):
     try:
-        salt,h=stored.split("$"); return hmac.compare_digest(hashlib.scrypt(p.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex(),h)
+        salt,h=stored.split("$"); return hmac.compare_digest(_scrypt(p,bytes.fromhex(salt)),h)
     except Exception: return False
 init()
 
@@ -74,17 +95,14 @@ async def perm(_,e): return JSONResponse({"error":"login required"},401)
 @app.exception_handler(LookupError)
 async def look(_,e): return JSONResponse({"error":"not found"},404)
 
-async def body(req):
-    try: return await req.json()
-    except Exception: return {}
 def slugify(s): return re.sub(r"[^a-z0-9_-]+","-",s.lower()).strip("-")[:40] or secrets.token_hex(4)
 
 @app.get("/health")
 def health(): return {"status":"ok","service":"LinkHub","version":"1.0.0","cost":"free","all_features_free":True}
 
 @app.post("/api/auth/register")
-async def register(req:Request):
-    b=await body(req); email=(b.get("email") or "").strip().lower(); pw=b.get("password") or ""; name=b.get("name") or "Creator"
+def register(req:Request,b:dict=Body(default={})):
+    email=(b.get("email") or "").strip().lower(); pw=b.get("password") or ""; name=b.get("name") or "Creator"
     if "@" not in email or len(pw)<6: return JSONResponse({"error":"valid email and password 6+ required"},400)
     c=db()
     try: uid=c.execute("INSERT INTO users(email,name,pw,created) VALUES(?,?,?,?)",(email,name,hash_pw(pw),time.time())).lastrowid
@@ -97,8 +115,8 @@ async def register(req:Request):
     r=JSONResponse({"ok":True,"profile_id":pid,"slug":slug}); r.set_cookie("lh_session",tok,httponly=True,samesite="lax",max_age=2592000); return r
 
 @app.post("/api/auth/login")
-async def login(req:Request):
-    b=await body(req); c=db(); u=c.execute("SELECT * FROM users WHERE email=?",((b.get("email") or "").lower(),)).fetchone()
+def login(req:Request,b:dict=Body(default={})):
+    c=db(); u=c.execute("SELECT * FROM users WHERE email=?",((b.get("email") or "").lower(),)).fetchone()
     if not u or not check_pw(b.get("password") or "",u["pw"]): return JSONResponse({"error":"invalid credentials"},401)
     tok=secrets.token_urlsafe(32); c.execute("INSERT INTO sessions VALUES(?,?,?)",(tok,u["id"],time.time())); c.commit(); c.close()
     r=JSONResponse({"ok":True,"name":u["name"]}); r.set_cookie("lh_session",tok,httponly=True,samesite="lax",max_age=2592000); return r
@@ -110,19 +128,21 @@ def logout(req:Request):
 
 @app.get("/api/me")
 def me(req:Request):
-    u=need(req); c=db(); ps=[profile_dict(r) for r in c.execute("SELECT * FROM profiles WHERE user_id=? ORDER BY id",(u["id"],))]; c.close()
+    u=current_user(req)
+    if not u: return {"user":None,"profiles":[]}
+    c=db(); ps=[profile_dict(r) for r in c.execute("SELECT * FROM profiles WHERE user_id=? ORDER BY id",(u["id"],))]; c.close()
     return {"user":{"id":u["id"],"email":u["email"],"name":u["name"]},"profiles":ps}
 
 @app.post("/api/profiles")
-async def create_profile(req:Request):
-    u=need(req); b=await body(req); slug=slugify(b.get("slug") or b.get("name") or "profile"); c=db()
+def create_profile(req:Request,b:dict=Body(default={})):
+    u=need(req); slug=slugify(b.get("slug") or b.get("name") or "profile"); c=db()
     if c.execute("SELECT 1 FROM profiles WHERE slug=?",(slug,)).fetchone(): return JSONResponse({"error":"slug taken"},409)
     pid=c.execute("INSERT INTO profiles(user_id,slug,name,bio,avatar,settings,created) VALUES(?,?,?,?,?,?,?)",(u["id"],slug,b.get("name","New profile"),b.get("bio",""),b.get("avatar",""),json.dumps(DEFAULT_SETTINGS),time.time())).lastrowid
     c.commit(); r=profile_dict(c.execute("SELECT * FROM profiles WHERE id=?",(pid,)).fetchone()); c.close(); return r
 
 @app.put("/api/profiles/{pid}")
-async def update_profile(pid:int,req:Request):
-    u=need(req); b=await body(req); c=db(); p=profile_dict(own_profile(c,u["id"],pid))
+def update_profile(pid:int,req:Request,b:dict=Body(default={})):
+    u=need(req); c=db(); p=profile_dict(own_profile(c,u["id"],pid))
     settings={**p["settings"],**(b.get("settings") or {})}
     slug=slugify(b.get("slug") or p["slug"])
     clash=c.execute("SELECT 1 FROM profiles WHERE slug=? AND id<>?",(slug,pid)).fetchone()
@@ -143,8 +163,8 @@ def list_blocks(pid:int,req:Request):
     r=[block_dict(x) for x in c.execute("SELECT * FROM blocks WHERE profile_id=? ORDER BY position,id",(pid,))]; c.close(); return r
 
 @app.post("/api/profiles/{pid}/blocks")
-async def add_block(pid:int,req:Request):
-    u=need(req); b=await body(req); c=db(); own_profile(c,u["id"],pid)
+def add_block(pid:int,req:Request,b:dict=Body(default={})):
+    u=need(req); c=db(); own_profile(c,u["id"],pid)
     pos=c.execute("SELECT COALESCE(MAX(position),-1)+1 FROM blocks WHERE profile_id=?",(pid,)).fetchone()[0]
     lock=hash_pw(b["lock_code"]) if b.get("lock_code") else ""
     bid=c.execute("INSERT INTO blocks(profile_id,type,title,url,data,position,active,collection,starts_at,ends_at,animation,priority,lock_hash,rules) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -152,8 +172,8 @@ async def add_block(pid:int,req:Request):
     c.commit(); r=block_dict(c.execute("SELECT * FROM blocks WHERE id=?",(bid,)).fetchone()); c.close(); return r
 
 @app.put("/api/blocks/{bid}")
-async def update_block(bid:int,req:Request):
-    u=need(req); b=await body(req); c=db()
+def update_block(bid:int,req:Request,b:dict=Body(default={})):
+    u=need(req); c=db()
     r=c.execute("SELECT b.* FROM blocks b JOIN profiles p ON p.id=b.profile_id WHERE b.id=? AND p.user_id=?",(bid,u["id"])).fetchone()
     if not r: raise LookupError
     d=block_dict(r); lock=r["lock_hash"]
@@ -167,8 +187,8 @@ def delete_block(bid:int,req:Request):
     u=need(req); c=db(); c.execute("DELETE FROM blocks WHERE id=? AND profile_id IN (SELECT id FROM profiles WHERE user_id=?)",(bid,u["id"])); c.commit(); c.close(); return {"ok":True}
 
 @app.post("/api/profiles/{pid}/reorder")
-async def reorder(pid:int,req:Request):
-    u=need(req); b=await body(req); c=db(); own_profile(c,u["id"],pid)
+def reorder(pid:int,req:Request,b:dict=Body(default={})):
+    u=need(req); c=db(); own_profile(c,u["id"],pid)
     for i,bid in enumerate(b.get("ids") or []): c.execute("UPDATE blocks SET position=? WHERE id=? AND profile_id=?",(i,bid,pid))
     c.commit(); c.close(); return {"ok":True}
 
@@ -196,8 +216,8 @@ def public_profile(slug:str,req:Request):
     return {"profile":p,"blocks":blocks,"products":products}
 
 @app.post("/api/public/{slug}/click/{bid}")
-async def click(slug:str,bid:int,req:Request):
-    b=await body(req); c=db(); p=c.execute("SELECT * FROM profiles WHERE slug=?",(slug,)).fetchone()
+def click(slug:str,bid:int,req:Request,b:dict=Body(default={})):
+    c=db(); p=c.execute("SELECT * FROM profiles WHERE slug=?",(slug,)).fetchone()
     if not p: raise LookupError
     blk=c.execute("SELECT * FROM blocks WHERE id=? AND profile_id=?",(bid,p["id"])).fetchone()
     if not blk: raise LookupError
@@ -207,21 +227,21 @@ async def click(slug:str,bid:int,req:Request):
     return {"url":blk["url"]}
 
 @app.post("/api/public/{slug}/subscribe")
-async def subscribe(slug:str,req:Request):
-    b=await body(req); c=db(); p=c.execute("SELECT * FROM profiles WHERE slug=?",(slug,)).fetchone()
+def subscribe(slug:str,req:Request,b:dict=Body(default={})):
+    c=db(); p=c.execute("SELECT * FROM profiles WHERE slug=?",(slug,)).fetchone()
     if not p: raise LookupError
     if not (b.get("email") or b.get("phone")): return JSONResponse({"error":"email or phone required"},400)
     c.execute("INSERT INTO subscribers(profile_id,email,phone,ts) VALUES(?,?,?,?)",(p["id"],b.get("email",""),b.get("phone",""),time.time())); c.commit(); c.close(); return {"ok":True}
 
 @app.post("/api/public/{slug}/message")
-async def pub_message(slug:str,req:Request):
-    b=await body(req); c=db(); p=c.execute("SELECT * FROM profiles WHERE slug=?",(slug,)).fetchone()
+def pub_message(slug:str,req:Request,b:dict=Body(default={})):
+    c=db(); p=c.execute("SELECT * FROM profiles WHERE slug=?",(slug,)).fetchone()
     if not p: raise LookupError
     c.execute("INSERT INTO messages(profile_id,sender,body,direction,ts) VALUES(?,?,?,'in',?)",(p["id"],b.get("sender","Visitor"),b.get("body",""),time.time())); c.commit(); c.close(); return {"ok":True}
 
 @app.post("/api/public/{slug}/order")
-async def order(slug:str,req:Request):
-    b=await body(req); c=db(); p=c.execute("SELECT * FROM profiles WHERE slug=?",(slug,)).fetchone()
+def order(slug:str,req:Request,b:dict=Body(default={})):
+    c=db(); p=c.execute("SELECT * FROM profiles WHERE slug=?",(slug,)).fetchone()
     if not p: raise LookupError
     prod=c.execute("SELECT * FROM products WHERE id=? AND profile_id=?",(b.get("product_id"),p["id"])).fetchone()
     if not prod: raise LookupError
@@ -284,8 +304,8 @@ def list_coll(pid:int,coll:str,req:Request):
     c.close(); return r
 
 @app.post("/api/profiles/{pid}/{coll}")
-async def add_coll(pid:int,coll:str,req:Request):
-    u=need(req); b=await body(req); c=db(); own_profile(c,u["id"],pid)
+def add_coll(pid:int,coll:str,req:Request,b:dict=Body(default={})):
+    u=need(req); c=db(); own_profile(c,u["id"],pid)
     if coll=="messages":
         c.execute("INSERT INTO messages(profile_id,sender,body,direction,ts,read) VALUES(?,?,?,'out',?,1)",(pid,"Owner",b.get("body",""),time.time()))
     elif coll in TABLES:
@@ -307,10 +327,21 @@ def del_coll(pid:int,coll:str,item_id:str,req:Request):
     c.execute(f"DELETE FROM {coll} WHERE profile_id=? AND {key}=?",(pid,item_id)); c.commit(); c.close(); return {"ok":True}
 
 INDEX=(BASE/"static"/"index.html").read_text(encoding="utf-8")
+INDEX_ETAG='"'+hashlib.sha256(INDEX.encode()).hexdigest()[:24]+'"'
+def page(req:Request):
+    headers={"ETag":INDEX_ETAG,"Cache-Control":"public, max-age=0, s-maxage=60, stale-while-revalidate=600"}
+    if req.headers.get("if-none-match")==INDEX_ETAG: return Response(status_code=304,headers=headers)
+    return HTMLResponse(INDEX,headers=headers)
 @app.get("/",response_class=HTMLResponse)
-def home(): return INDEX
+def home(req:Request): return page(req)
 @app.get("/admin",response_class=HTMLResponse)
-def admin(): return INDEX
+def admin(req:Request): return page(req)
+@app.get("/register",response_class=HTMLResponse)
+def register_page(req:Request): return page(req)
+@app.get("/login",response_class=HTMLResponse)
+def login_page(req:Request): return page(req)
+@app.get("/signup",response_class=HTMLResponse)
+def signup_page(req:Request): return RedirectResponse("/register",status_code=307)
 @app.get("/u/{slug}",response_class=HTMLResponse)
-def public_page(slug:str): return INDEX
+def public_page(slug:str,req:Request): return page(req)
 app.mount("/static",StaticFiles(directory=BASE/"static"),name="static")

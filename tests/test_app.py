@@ -38,3 +38,15 @@ def test_multiple_profiles_and_design():
     u = c.put(f"/api/profiles/{pid}", json={"settings":{"theme":"sunset","bg":"#431407","visibility":"private"}}).json()
     assert u["settings"]["theme"] == "sunset"
     assert c.get("/api/public/second").status_code == 403
+
+def test_cta_routes_and_me():
+    for path in ["/", "/register", "/login", "/admin", "/u/baraa"]:
+        r = c.get(path)
+        assert r.status_code == 200, path
+        assert 'href="/register"' in r.text  # header/footer create CTA points to register
+    assert c.get("/signup", follow_redirects=False).status_code == 307
+    etag = c.get("/").headers["etag"]
+    assert c.get("/", headers={"if-none-match": etag}).status_code == 304
+    # unauthenticated /api/me is a fast 200 (landing checks it), not an error
+    c.cookies.clear()
+    assert c.get("/api/me").json() == {"user": None, "profiles": []}
