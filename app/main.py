@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, profile_id INTEGER, 
 CREATE TABLE IF NOT EXISTS broadcasts(id INTEGER PRIMARY KEY, profile_id INTEGER, title TEXT, body TEXT, audience TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS shortlinks(code TEXT PRIMARY KEY, profile_id INTEGER, url TEXT, clicks INTEGER DEFAULT 0);
 """
-DEFAULT_SETTINGS = {"theme":"midnight","wallpaper":"gradient","bg":"#0b1020","bg2":"#123a5c","button":"#ffffff","button_text":"#0b1020","button_style":"rounded","font":"system","header_layout":"center","seo_title":"","seo_description":"","visibility":"public","sensitive":False,"verified":True,"socials":{},"language":"ar"}
+DEFAULT_SETTINGS = {"theme":"midnight","wallpaper":"gradient","bg":"#254f1a","bg2":"#3d7a2a","button":"#ffffff","button_text":"#254f1a","button_style":"rounded","font":"system","header_layout":"center","seo_title":"","seo_description":"","visibility":"public","sensitive":False,"verified":True,"socials":{},"language":"ar"}
 
 def init():
     c=db(); c.executescript(SCHEMA)
